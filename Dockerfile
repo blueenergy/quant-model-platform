@@ -6,9 +6,14 @@ ENV TZ=Asia/Shanghai \
 
 RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+# No build-essential: every dependency here (numpy, pandas, pyarrow,
+# scikit-learn, lightgbm, scipy) ships a cp311 wheel, and the CI log shows
+# zero source builds -- the compiler was 307 MB of the image for nothing.
+# libgomp1 stays because sklearn/scipy/lightgbm link against OpenMP, and
+# libstdc++6, which numpy and pandas link against, is already in the base
+# image.
 
 WORKDIR /app
 
