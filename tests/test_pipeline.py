@@ -11,12 +11,12 @@ def test_training_pipeline_smoke(tmp_path: Path):
             "train_days": 8,
             "test_days": 4,
             "purge_days": 2,
-            "universe_count": 2,
             "n_perm": 20,
         },
         parquet_root=tmp_path,
     )
     assert result["result_id"]
     assert "promotion" in result
+    assert result["promotion"].get("reason") != "insufficient_universes"
     assert "artifact_hash" in result
     assert "artifact_uri" in result

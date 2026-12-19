@@ -108,7 +108,6 @@ def run_training_job(
     promotion = passes_promotion_gates(
         [f["model"] for f in fold_reports],
         baseline_mean_ic=float(baseline_ic.get("mean_ic") or 0.0),
-        universe_count=int(params.get("universe_count", 1)),
         permutation_p=perm_p,
     )
 

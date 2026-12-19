@@ -64,7 +64,7 @@ def enqueue_synthetic_job(collections: Dict[str, Any], *, user_id: str = "system
         "name": "synthetic-mvp",
         "status": "pending",
         "created_at": utcnow(),
-        "params": {"index_code": "csi1000", "model_kind": model_kind, "universe_count": 2},
+        "params": {"index_code": "csi1000", "model_kind": model_kind},
     }
     collections[COLLECTION_JOBS].insert_one(doc)
     return job_id

@@ -44,8 +44,7 @@ POST `/api/model-training/jobs` with `parquet_path`, `snapshot_id`, and walk-for
   "end_date": "20251231",
   "train_days": 60,
   "test_days": 20,
-  "purge_days": 60,
-  "universe_count": 2
+  "purge_days": 60
 }
 ```
 
@@ -54,7 +53,7 @@ Worker reads `finance.stock_scores` + `quant_data.volume_price`, uploads Parquet
 ## Step 3 — Promotion gates
 
 - Need **≥3** valid walk-forward folds → calendar must cover `train+purge+test` many times over.
-- Need **≥2** universes in `universe_count` (run hs300 + csi1000 jobs or extend pipeline).
+- Single-pool gate checks folds/IC/permutation only; dual-pool promotion is the quantFinance group gate (≥2 index pools sharing the same recipe fingerprint, e.g. run hs300 + csi1000 jobs).
 - IC vs baseline + permutation test still apply.
 
 ## MVP feature coverage

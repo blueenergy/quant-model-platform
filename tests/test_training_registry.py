@@ -37,6 +37,13 @@ def _job(model_id="registry-model"):
     }
 
 
+def _fold(model_ic, baseline_ic):
+    return {
+        "model": {"mean_ic": model_ic},
+        "baseline": {"mean_ic": baseline_ic},
+    }
+
+
 def _result():
     return {
         "result_id": "result-1",
@@ -45,6 +52,10 @@ def _result():
         "snapshot_id": "snap-1",
         "parquet_path": "/data/panel.parquet",
         "model_kind": "lightgbm",
+        "fold_reports": [_fold(0.05, 0.01), _fold(0.04, 0.01), _fold(0.06, 0.01)],
+        "baseline_ic": {"mean_ic": 0.01},
+        "permutation_p": 0.015,
+        # Legacy worker stamped insufficient_universes before the group gate.
         "promotion": {"passed": False, "reason": "insufficient_universes"},
         "code_version": "0.1.0",
     }
@@ -63,8 +74,12 @@ def test_register_new_training_model_in_research_state():
     assert doc["accepted"] is False
     assert doc["artifacts"][0]["result_id"] == "result-1"
     assert doc["training_jobs"][0]["job_id"] == "job-1"
-    assert doc["validation_runs"][0]["verdict"] == "fail"
-    assert doc["operational_gate"]["passed"] is False
+    assert doc["validation_runs"][0]["verdict"] == "pass"
+    assert doc["validation_runs"][0]["scope"] == "single_pool"
+    assert doc["validation_runs"][0]["metrics"]["fold_count"] == 3
+    assert doc["operational_gate"]["passed"] is True
+    assert doc["operational_gate"]["reason"] == "passed"
+    assert doc["operational_gate"]["scope"] == "single_pool"
     assert doc["state_history"][0]["actor"] == "training_worker"
 
 
@@ -97,3 +112,28 @@ def test_register_without_model_id_is_noop():
     models = _Models()
     assert register_trained_model({COLLECTION_MODELS: models}, _job(model_id=""), _result()) is None
     assert models.docs == {}
+
+
+def test_training_gate_does_not_mask_permutation_failure():
+    models = _Models()
+    result = _result()
+    result["permutation_p"] = 0.5
+    register_trained_model({COLLECTION_MODELS: models}, _job(), result)
+    doc = models.docs["registry-model"]
+    gate = doc["validation_runs"][0]
+    assert gate["verdict"] == "fail"
+    assert gate["reason"] == "permutation_failed"
+    assert doc["operational_gate"]["passed"] is False
+    assert doc["operational_gate"]["reason"] == "permutation_failed"
+
+
+def test_training_gate_marks_legacy_unverified_without_fold_evidence():
+    models = _Models()
+    result = _result()
+    result.pop("fold_reports")
+    result.pop("permutation_p")
+    result.pop("baseline_ic")
+    register_trained_model({COLLECTION_MODELS: models}, _job(), result)
+    gate = models.docs["registry-model"]["validation_runs"][0]
+    assert gate["verdict"] == "fail"
+    assert gate["reason"] == "legacy_gate_unverified"

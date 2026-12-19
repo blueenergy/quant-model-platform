@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, Optional
 
 from quant_model_platform.db import COLLECTION_MODELS
+from quant_model_platform.evaluation.gates import passes_promotion_gates
 from quant_model_platform.timeutil import utcnow
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,39 @@ def _family_id(model_id: str, params: Dict[str, Any]) -> str:
     return "-".join(parts) or model_id
 
 
+def _single_pool_promotion(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize the single-pool verdict from training evidence.
+
+    Older worker results could stamp ``insufficient_universes`` because a
+    single job always had ``universe_count=1``; that is a group concern and not
+    a single-pool verdict. Recompute from fold reports and the permutation
+    p-value whenever the raw evidence exists so registry gates do not inherit a
+    stale legacy field (and never mask ``permutation_failed``).
+    """
+    fold_reports = result.get("fold_reports")
+    if isinstance(fold_reports, list) and result.get("permutation_p") is not None:
+        folds = [
+            item.get("model") if isinstance(item, dict) and "model" in item else item
+            for item in fold_reports
+        ]
+        baseline = (result.get("baseline_ic") or {}).get("mean_ic")
+        return passes_promotion_gates(
+            [fold for fold in folds if isinstance(fold, dict)],
+            baseline_mean_ic=float(baseline or 0.0),
+            permutation_p=float(result.get("permutation_p", 1.0)),
+        )
+    promotion = dict(result.get("promotion") or {})
+    if promotion.get("reason") == "insufficient_universes":
+        return {
+            "passed": False,
+            "reason": "legacy_gate_unverified",
+            "scope": "single_pool",
+            "legacy_reason": "insufficient_universes",
+        }
+    promotion.setdefault("scope", "single_pool")
+    return promotion
+
+
 def _training_gate(
     result: Dict[str, Any],
     job_id: str,
@@ -48,29 +82,41 @@ def _training_gate(
     now,
     params: Dict[str, Any],
 ) -> Dict[str, Any]:
-    promotion = result.get("promotion") or {}
+    promotion = _single_pool_promotion(result)
+    fold_reports = result.get("fold_reports")
+    metrics = {
+        key: promotion.get(key)
+        for key in (
+            "model_mean_ic",
+            "baseline_mean_ic",
+            "baseline",
+            "permutation_p",
+            "fdr_alpha",
+            "fold_count",
+        )
+        if promotion.get(key) is not None
+    }
+    if isinstance(fold_reports, list):
+        metrics["fold_count"] = len(fold_reports)
+        metrics.setdefault("baseline_mean_ic", (result.get("baseline_ic") or {}).get("mean_ic"))
+        metrics.setdefault("permutation_p", result.get("permutation_p"))
+    metrics = {key: value for key, value in metrics.items() if value is not None}
     return {
         "validation_id": f"{model_id}:training_gate:{result.get('result_id') or job_id}",
         "protocol": "training_gate",
-        "scope": "primary",
+        "scope": "single_pool",
         "job_id": job_id,
         "result_id": result.get("result_id"),
         "window": {
             "start": params.get("start_date"),
             "end": params.get("end_date"),
         },
-        "metrics": {
-            key: promotion.get(key)
-            for key in ("model_mean_ic", "baseline_mean_ic", "baseline", "permutation_p", "fdr_alpha", "fold_count")
-            if promotion.get(key) is not None
-        },
+        "metrics": metrics,
         "verdict": "pass" if promotion.get("passed") else "fail",
         "reason": promotion.get("reason") or ("passed" if promotion.get("passed") else "unknown"),
-        "caveats": (
-            ["single-pool gate; operational promotion may override"]
-            if promotion.get("reason") == "insufficient_universes"
-            else []
-        ),
+        "caveats": [
+            "single-pool gate; operational promotion uses the group gate across index pools"
+        ],
         "created_at": now,
     }
 
@@ -153,6 +199,7 @@ def register_trained_model(
             "operational_gate": {
                 "passed": gate["verdict"] == "pass",
                 "reason": gate["reason"],
+                "scope": gate["scope"],
                 "result_id": gate["result_id"],
                 "job_id": job_id,
             },
@@ -199,6 +246,7 @@ def register_trained_model(
         "operational_gate": {
             "passed": gate["verdict"] == "pass",
             "reason": gate["reason"],
+            "scope": gate["scope"],
             "result_id": gate["result_id"],
             "job_id": job_id,
         },
