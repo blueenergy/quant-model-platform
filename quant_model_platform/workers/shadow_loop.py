@@ -5,17 +5,99 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import uuid
 
 from quant_model_platform.config import PlatformConfig
 from quant_model_platform.dataset.production import latest_price_date
 from quant_model_platform.db import COLLECTION_SHADOW_JOBS, ensure_ml_indexes, get_ml_collections
-from quant_model_platform.queue import JobQueue, WorkerLockHeld, install_shutdown_handlers, run_worker_forever, worker_lock
+from quant_model_platform.queue import JobQueue, WorkerLockHeld, clean_for_mongo, install_shutdown_handlers, run_worker_forever, worker_lock
 from quant_model_platform.shadow.batch import run_shadow_batch
 from quant_model_platform.shadow.health import refresh_model_health
 from quant_model_platform.shadow.registry_sync import sync_shadow_profile_states
 from quant_model_platform.shadow.resolve import load_enabled_shadow_profiles, resolve_profile_params
+from quant_model_platform.timeutil import utcnow
 
 log = logging.getLogger("model_shadow_loop")
+
+SHADOW_RUN_KIND = "daily_shadow_batch"
+_SHADOW_RUN_SUMMARY_KEYS = (
+    "model_id",
+    "index_code",
+    "trade_date",
+    "prediction_set_id",
+    "snapshot_id",
+    "source_job_id",
+    "parquet_path",
+    "n_predictions",
+    "refit",
+    "train_mode",
+    "signal_date",
+    "train_end",
+    "n_train_rows",
+    "n_train_dates",
+    "feature_names",
+)
+
+
+def _shadow_jobs_collection(collections):
+    if not isinstance(collections, dict):
+        return None
+    return collections.get(COLLECTION_SHADOW_JOBS)
+
+
+def _start_shadow_run(collections, *, profile, params, trigger, worker_id):
+    """Insert a ``running`` record so the factory page can show in-flight refits."""
+    coll = _shadow_jobs_collection(collections)
+    if coll is None:
+        return None
+    job_id = str(uuid.uuid4())
+    now = utcnow()
+    profile_id = profile.get("profile_id") or params.get("profile_id")
+    doc = {
+        "job_id": job_id,
+        "kind": SHADOW_RUN_KIND,
+        "status": "running",
+        "profile_id": profile_id,
+        "model_id": params.get("model_id"),
+        "index_code": params.get("index_code"),
+        "trigger": trigger,
+        "worker_id": worker_id,
+        "created_at": now,
+        "started_at": now,
+        "updated_at": now,
+        "attempts": 1,
+    }
+    try:
+        coll.insert_one(doc)
+    except Exception:
+        # Observability must never break the prediction write.
+        log.warning("shadow run record insert failed", exc_info=True)
+        return None
+    return job_id
+
+
+def _finish_shadow_run(collections, job_id, *, status, summary=None, error=None):
+    if not job_id:
+        return
+    coll = _shadow_jobs_collection(collections)
+    if coll is None:
+        return
+    now = utcnow()
+    fields = {"status": status, "completed_at": now, "updated_at": now}
+    if summary:
+        fields.update(
+            {
+                key: clean_for_mongo(summary.get(key))
+                for key in _SHADOW_RUN_SUMMARY_KEYS
+                if key in summary
+            }
+        )
+    if error is not None:
+        fields["error_message"] = str(error)
+    try:
+        coll.update_one({"job_id": job_id}, {"$set": fields})
+    except Exception:
+        log.warning("shadow run record update failed", exc_info=True)
 
 
 def _profile_labels(profile: dict) -> set:
@@ -33,7 +115,13 @@ def _profile_labels(profile: dict) -> set:
     return labels
 
 
-def run_all_configured_shadow_batches(config: PlatformConfig, profile_ids=None) -> list:
+def run_all_configured_shadow_batches(
+    config: PlatformConfig,
+    profile_ids=None,
+    *,
+    trigger: str = "shadow_loop",
+    worker_id: str | None = None,
+) -> list:
     collections = get_ml_collections(config=config)
     try:
         sync_shadow_profile_states(collections)
@@ -58,12 +146,21 @@ def run_all_configured_shadow_batches(config: PlatformConfig, profile_ids=None) 
         params = resolve_profile_params(profile, collections)
         name = profile.get("profile_id") or params.get("model_id") or params.get("source_job_id")
         log.info("shadow profile start: %s", name)
+        run_id = _start_shadow_run(
+            collections,
+            profile=profile,
+            params=params,
+            trigger=trigger,
+            worker_id=worker_id,
+        )
         try:
             summary = run_shadow_batch(params, config, collections=collections)
         except Exception as exc:  # one broken profile must not block the others
             log.exception("shadow profile failed: %s", name)
+            _finish_shadow_run(collections, run_id, status="failed", error=exc)
             failures.append({"profile": name, "error": str(exc)})
             continue
+        _finish_shadow_run(collections, run_id, status="completed", summary=summary)
         summaries.append(summary)
         log.info("shadow profile done: %s -> %s", name, summary)
     try:
@@ -115,7 +212,12 @@ def main(argv=None) -> int:
         job = queue.claim(args.worker_id)
         if not job:
             try:
-                run_all_configured_shadow_batches(cfg, profile_ids=args.profile_id)
+                run_all_configured_shadow_batches(
+                    cfg,
+                    profile_ids=args.profile_id,
+                    trigger="daemon",
+                    worker_id=args.worker_id,
+                )
             except Exception:
                 # A stale/retrain-needed profile must not take the continuous
                 # worker down after max_consecutive_failures. --once still
@@ -136,7 +238,12 @@ def main(argv=None) -> int:
         return 0
 
     if args.once:
-        summaries = run_all_configured_shadow_batches(cfg, profile_ids=args.profile_id)
+        summaries = run_all_configured_shadow_batches(
+            cfg,
+            profile_ids=args.profile_id,
+            trigger="cron_once",
+            worker_id=args.worker_id,
+        )
         log.info("shadow once complete: %s", summaries)
         return 0
 

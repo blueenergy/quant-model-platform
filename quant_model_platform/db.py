@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from pymongo import ASCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient
 
 from quant_model_platform.config import PlatformConfig
 
@@ -71,6 +71,10 @@ def ensure_ml_indexes(collections: Dict[str, Any]) -> None:
     profiles = collections.get(COLLECTION_SHADOW_PROFILES)
     if profiles is not None:
         profiles.create_index([("profile_id", ASCENDING)], unique=True)
+    shadow_jobs = collections.get(COLLECTION_SHADOW_JOBS)
+    if shadow_jobs is not None:
+        shadow_jobs.create_index([("created_at", DESCENDING)])
+        shadow_jobs.create_index([("model_id", ASCENDING), ("trade_date", DESCENDING)])
     models = collections.get(COLLECTION_MODELS)
     if models is not None:
         models.create_index([("state", ASCENDING)])

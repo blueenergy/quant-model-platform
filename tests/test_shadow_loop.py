@@ -104,3 +104,86 @@ def test_shadow_loop_unknown_profile_filter_fails_loudly(monkeypatch):
         shadow_loop.run_all_configured_shadow_batches(
             SimpleNamespace(), profile_ids=["missing"]
         )
+
+
+class _ShadowJobs:
+    def __init__(self):
+        self.docs = []
+
+    def insert_one(self, doc):
+        self.docs.append(dict(doc))
+
+    def update_one(self, query, update):
+        for doc in self.docs:
+            if all(doc.get(key) == value for key, value in query.items()):
+                doc.update(update.get("$set") or {})
+
+
+def test_shadow_loop_records_running_then_completed_and_failed(monkeypatch):
+    jobs = _ShadowJobs()
+    collections = {"model_shadow_jobs": jobs}
+    monkeypatch.setattr(shadow_loop, "get_ml_collections", lambda config: collections)
+    monkeypatch.setattr(shadow_loop, "sync_shadow_profile_states", lambda cols: [])
+    monkeypatch.setattr(
+        shadow_loop,
+        "load_enabled_shadow_profiles",
+        lambda cols: [
+            {"profile_id": "p-wf", "model_id": "m-wf"},
+            {"profile_id": "p-bad", "model_id": "m-bad"},
+        ],
+    )
+    monkeypatch.setattr(
+        shadow_loop,
+        "resolve_profile_params",
+        lambda profile, cols: {
+            "model_id": profile["model_id"],
+            "index_code": "csi1000",
+        },
+    )
+    monkeypatch.setattr(shadow_loop, "latest_price_date", lambda *a, **k: "20261218")
+    monkeypatch.setattr(shadow_loop, "refresh_model_health", lambda *a, **k: {})
+
+    def fake_run(params, config, collections=None):
+        assert any(
+            doc.get("model_id") == params["model_id"] and doc["status"] == "running"
+            for doc in jobs.docs
+        )
+        if params["model_id"] == "m-bad":
+            raise RuntimeError("boom")
+        return {
+            "model_id": "m-wf",
+            "index_code": "csi1000",
+            "trade_date": "20261218",
+            "n_predictions": 1000,
+            "refit": True,
+            "train_mode": "walk_forward_expanding",
+            "train_end": "20261119",
+            "n_train_dates": 2867,
+            "n_train_rows": 2761222,
+            "feature_names": ["momentum_20d"],
+        }
+
+    monkeypatch.setattr(shadow_loop, "run_shadow_batch", fake_run)
+
+    with pytest.raises(RuntimeError, match="1 shadow profile"):
+        shadow_loop.run_all_configured_shadow_batches(
+            SimpleNamespace(), trigger="cron_once", worker_id="shadow-1"
+        )
+
+    completed = next(doc for doc in jobs.docs if doc["profile_id"] == "p-wf")
+    failed = next(doc for doc in jobs.docs if doc["profile_id"] == "p-bad")
+    assert completed["kind"] == "daily_shadow_batch"
+    assert completed["status"] == "completed"
+    assert completed["trigger"] == "cron_once"
+    assert completed["worker_id"] == "shadow-1"
+    assert completed["model_id"] == "m-wf"
+    assert completed["trade_date"] == "20261218"
+    assert completed["n_predictions"] == 1000
+    assert completed["train_mode"] == "walk_forward_expanding"
+    assert completed["train_end"] == "20261119"
+    assert completed["n_train_dates"] == 2867
+    assert completed["completed_at"]
+    assert failed["status"] == "failed"
+    assert failed["error_message"] == "boom"
+    assert failed["completed_at"]
+
