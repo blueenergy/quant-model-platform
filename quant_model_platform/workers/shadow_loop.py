@@ -11,7 +11,7 @@ from quant_model_platform.config import PlatformConfig
 from quant_model_platform.dataset.production import latest_price_date
 from quant_model_platform.db import COLLECTION_SHADOW_JOBS, ensure_ml_indexes, get_ml_collections
 from quant_model_platform.queue import JobQueue, WorkerLockHeld, clean_for_mongo, install_shutdown_handlers, run_worker_forever, worker_lock
-from quant_model_platform.shadow.batch import run_shadow_batch
+from quant_model_platform.shadow.batch import WALK_FORWARD_TRAIN_MODES, run_shadow_batch
 from quant_model_platform.shadow.health import refresh_model_health
 from quant_model_platform.shadow.registry_sync import sync_shadow_profile_states
 from quant_model_platform.shadow.resolve import load_enabled_shadow_profiles, resolve_profile_params
@@ -39,6 +39,18 @@ _SHADOW_RUN_SUMMARY_KEYS = (
 )
 
 
+def _execution_mode(params: dict) -> str:
+    """Classify the run: daily walk-forward refit, full-sample refit, or inference."""
+    train_mode = str(
+        params.get("train_mode") or params.get("deploy_mode") or "full_sample"
+    ).lower()
+    if train_mode in WALK_FORWARD_TRAIN_MODES:
+        return "walk_forward_refit"
+    if params.get("use_saved_artifact") and params.get("artifact_uri"):
+        return "artifact_inference"
+    return "full_sample_refit"
+
+
 def _shadow_jobs_collection(collections):
     if not isinstance(collections, dict):
         return None
@@ -60,6 +72,10 @@ def _start_shadow_run(collections, *, profile, params, trigger, worker_id):
         "profile_id": profile_id,
         "model_id": params.get("model_id"),
         "index_code": params.get("index_code"),
+        "execution_mode": _execution_mode(params),
+        "train_mode": str(
+            params.get("train_mode") or params.get("deploy_mode") or "full_sample"
+        ).lower(),
         "trigger": trigger,
         "worker_id": worker_id,
         "created_at": now,

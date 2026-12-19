@@ -135,10 +135,15 @@ def test_shadow_loop_records_running_then_completed_and_failed(monkeypatch):
     monkeypatch.setattr(
         shadow_loop,
         "resolve_profile_params",
-        lambda profile, cols: {
-            "model_id": profile["model_id"],
-            "index_code": "csi1000",
-        },
+        lambda profile, cols: (
+            {
+                "model_id": profile["model_id"],
+                "index_code": "csi1000",
+                "train_mode": "walk_forward_expanding",
+            }
+            if profile["model_id"] == "m-wf"
+            else {"model_id": profile["model_id"], "index_code": "csi1000"}
+        ),
     )
     monkeypatch.setattr(shadow_loop, "latest_price_date", lambda *a, **k: "20261218")
     monkeypatch.setattr(shadow_loop, "refresh_model_health", lambda *a, **k: {})
@@ -173,6 +178,7 @@ def test_shadow_loop_records_running_then_completed_and_failed(monkeypatch):
     completed = next(doc for doc in jobs.docs if doc["profile_id"] == "p-wf")
     failed = next(doc for doc in jobs.docs if doc["profile_id"] == "p-bad")
     assert completed["kind"] == "daily_shadow_batch"
+    assert completed["execution_mode"] == "walk_forward_refit"
     assert completed["status"] == "completed"
     assert completed["trigger"] == "cron_once"
     assert completed["worker_id"] == "shadow-1"
@@ -184,6 +190,21 @@ def test_shadow_loop_records_running_then_completed_and_failed(monkeypatch):
     assert completed["n_train_dates"] == 2867
     assert completed["completed_at"]
     assert failed["status"] == "failed"
+    assert failed["execution_mode"] == "full_sample_refit"
     assert failed["error_message"] == "boom"
     assert failed["completed_at"]
+
+
+def test_execution_mode_classification():
+    assert (
+        shadow_loop._execution_mode({"train_mode": "walk_forward_expanding"})
+        == "walk_forward_refit"
+    )
+    assert (
+        shadow_loop._execution_mode(
+            {"use_saved_artifact": True, "artifact_uri": "/tmp/model.joblib"}
+        )
+        == "artifact_inference"
+    )
+    assert shadow_loop._execution_mode({}) == "full_sample_refit"
 
