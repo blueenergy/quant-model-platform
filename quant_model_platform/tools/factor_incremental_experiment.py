@@ -315,7 +315,8 @@ def _topk_returns(test: pd.DataFrame, k: int) -> Tuple[float, float]:
 def _run_pool(
     index_code: str,
     *,
-    factor_parquet: Path,
+    factor_parquet: Optional[Path] = None,
+    feature_set: str = "raw",
     start_date: str,
     end_date: str,
     config: PlatformConfig,
@@ -348,12 +349,14 @@ def _run_pool(
         label_transform=label_transform,
         universe_filter=universe_filter,
         feature_winsor_quantile=clip_quantile,
+        feature_set=feature_set,
     )
     panel["trade_date"] = panel["trade_date"].map(_date)
     panel["ts_code"] = panel["ts_code"].astype(str)
 
-    factors = _load_factor_snapshot(factor_parquet, start_date, end_date)
-    panel = _attach_factors(panel, factors)
+    if factor_parquet is not None:
+        factors = _load_factor_snapshot(factor_parquet, start_date, end_date)
+        panel = _attach_factors(panel, factors)
     panel = _attach_raw_returns(
         client,
         panel,

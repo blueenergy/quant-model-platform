@@ -17,6 +17,8 @@ COLLECTION_SHADOW_JOBS = "model_shadow_jobs"
 COLLECTION_SHADOW_PROFILES = "model_shadow_profiles"
 COLLECTION_MODELS = "models"
 COLLECTION_WORKER_STATUS = "model_training_worker_status"
+COLLECTION_FACTOR_INCREMENTAL_JOBS = "factor_incremental_jobs"
+COLLECTION_FACTOR_INCREMENTAL_RESULTS = "factor_incremental_results"
 
 _CHANNEL_INDEX = "index_code_1_channel_1"
 
@@ -42,6 +44,8 @@ def get_ml_collections(client: MongoClient | None = None, config: PlatformConfig
         COLLECTION_SHADOW_PROFILES: db[COLLECTION_SHADOW_PROFILES],
         COLLECTION_MODELS: db[COLLECTION_MODELS],
         COLLECTION_WORKER_STATUS: db[COLLECTION_WORKER_STATUS],
+        COLLECTION_FACTOR_INCREMENTAL_JOBS: db[COLLECTION_FACTOR_INCREMENTAL_JOBS],
+        COLLECTION_FACTOR_INCREMENTAL_RESULTS: db[COLLECTION_FACTOR_INCREMENTAL_RESULTS],
     }
 
 
@@ -88,3 +92,12 @@ def ensure_ml_indexes(collections: Dict[str, Any]) -> None:
         models.create_index([("family_id", ASCENDING)])
         models.create_index([("index_code", ASCENDING)])
         models.create_index([("owner_user_id", ASCENDING), ("visibility", ASCENDING)])
+    inc_jobs = collections.get(COLLECTION_FACTOR_INCREMENTAL_JOBS)
+    if inc_jobs is not None:
+        inc_jobs.create_index([("job_id", ASCENDING)], unique=True)
+        inc_jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING)])
+        inc_jobs.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    inc_results = collections.get(COLLECTION_FACTOR_INCREMENTAL_RESULTS)
+    if inc_results is not None:
+        inc_results.create_index([("result_id", ASCENDING)], unique=True)
+        inc_results.create_index([("job_id", ASCENDING)])
