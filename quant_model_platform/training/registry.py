@@ -177,6 +177,7 @@ def register_trained_model(
         "start_date": params.get("start_date"),
         "end_date": params.get("end_date"),
     }
+    derived_owner = str(job.get("user_id") or "").strip() or None
     existing = models.find_one({"model_id": model_id})
     if existing:
         artifacts = list(existing.get("artifacts") or [])
@@ -214,6 +215,11 @@ def register_trained_model(
                 "result_id": gate["result_id"],
                 "created_at": now,
             }
+        # Legacy models without visibility keep their implicit public scope.
+        # Only backfill ownership so private sets created from this model can
+        # identify an owner without changing who can see the model.
+        if not str(existing.get("owner_user_id") or "").strip() and derived_owner:
+            updates["owner_user_id"] = derived_owner
         models.update_one({"_id": existing["_id"]}, {"$set": updates})
         return model_id
 
@@ -264,7 +270,9 @@ def register_trained_model(
             }
         ],
         "health": {"active": False},
+        "owner_user_id": derived_owner,
         "owner_user_ids": [str(job.get("user_id"))] if job.get("user_id") else [],
+        "visibility": "private",
         "legacy": {"phase0_backfill": False, "note": "created by training worker"},
         "schema_version": "phase3-v1",
         "created_at": now,

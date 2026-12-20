@@ -12,7 +12,11 @@ import pandas as pd
 
 from quant_model_platform.config import PlatformConfig
 from quant_model_platform.dataset.features import registry_names
-from quant_model_platform.training.artifacts import artifact_uri_for_result, save_trained_model
+from quant_model_platform.training.artifacts import (
+    artifact_uri_for_result,
+    save_oos_predictions,
+    save_trained_model,
+)
 from quant_model_platform.training.fit import fit_full_sample_model
 from quant_model_platform.training.panel_loader import load_training_panel
 from quant_model_platform.evaluation.gates import evaluate_fold, passes_promotion_gates
@@ -80,6 +84,7 @@ def run_training_job(
         test = test.copy()
         test["pred"] = predict_model(test, model)
         test["baseline_pred"] = predict_model(test, baseline)
+        test["fold_id"] = int(fold.fold_id)
         oos_frames.append(test)
         fold_reports.append(
             {
@@ -121,6 +126,30 @@ def run_training_job(
             "fold_count": len(fold_reports),
         }
     )
+
+    # Walk-forward OOS predictions are the research score series. Keep them
+    # out of the result document (hundreds of thousands of rows would exceed
+    # Mongo's 16MB limit) and stage them as Parquet for the worker to persist
+    # into quant_ml.model_predictions.
+    oos_uri = None
+    oos_count = 0
+    oos_first = None
+    oos_last = None
+    if oos_frames:
+        oos_frame = pd.concat(oos_frames, ignore_index=True)
+        oos_frame["trade_date"] = (
+            oos_frame["trade_date"].astype(str).str.replace("-", "", regex=False).str.replace("/", "", regex=False).str[:8]
+        )
+        oos_frame["ts_code"] = oos_frame["ts_code"].astype(str)
+        oos_frame = oos_frame[["trade_date", "ts_code", "pred", "fold_id"]].rename(
+            columns={"pred": "score"}
+        )
+        oos_count = int(len(oos_frame))
+        if oos_count:
+            oos_uri = save_oos_predictions(oos_frame, result_id, config=cfg)
+            oos_first = str(oos_frame["trade_date"].min())
+            oos_last = str(oos_frame["trade_date"].max())
+
     return clean_for_mongo(
         {
             "result_id": result_id,
@@ -133,6 +162,10 @@ def run_training_job(
             "baseline_ic": baseline_ic,
             "artifact_hash": artifact_hash,
             "artifact_uri": artifact_uri,
+            "oos_predictions_uri": oos_uri,
+            "oos_prediction_count": oos_count,
+            "oos_first_trade_date": oos_first,
+            "oos_last_trade_date": oos_last,
             "code_version": params.get("code_version", "0.1.0"),
         }
     )

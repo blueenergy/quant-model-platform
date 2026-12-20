@@ -67,10 +67,17 @@ def ensure_ml_indexes(collections: Dict[str, Any]) -> None:
     datasets.create_index([("content_hash", ASCENDING)])
     preds = collections[COLLECTION_PREDICTIONS]
     preds.create_index([("model_id", ASCENDING), ("trade_date", ASCENDING), ("ts_code", ASCENDING)])
+    preds.create_index([("prediction_set_id", ASCENDING), ("trade_date", ASCENDING)])
     preds.create_index([("trade_date", ASCENDING)])
+    prediction_sets = collections.get(COLLECTION_PREDICTION_SETS)
+    if prediction_sets is not None:
+        prediction_sets.create_index([("prediction_set_id", ASCENDING)], unique=True)
+        prediction_sets.create_index([("model_id", ASCENDING), ("kind", ASCENDING), ("status", ASCENDING)])
+        prediction_sets.create_index([("owner_user_id", ASCENDING), ("kind", ASCENDING), ("status", ASCENDING)])
     profiles = collections.get(COLLECTION_SHADOW_PROFILES)
     if profiles is not None:
         profiles.create_index([("profile_id", ASCENDING)], unique=True)
+        profiles.create_index([("owner_user_id", ASCENDING), ("enabled", ASCENDING)])
     shadow_jobs = collections.get(COLLECTION_SHADOW_JOBS)
     if shadow_jobs is not None:
         shadow_jobs.create_index([("created_at", DESCENDING)])
@@ -80,3 +87,4 @@ def ensure_ml_indexes(collections: Dict[str, Any]) -> None:
         models.create_index([("state", ASCENDING)])
         models.create_index([("family_id", ASCENDING)])
         models.create_index([("index_code", ASCENDING)])
+        models.create_index([("owner_user_id", ASCENDING), ("visibility", ASCENDING)])

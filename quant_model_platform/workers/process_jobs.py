@@ -13,6 +13,9 @@ from quant_model_platform.db import COLLECTION_JOBS, COLLECTION_RESULTS, get_ml_
 from quant_model_platform.queue import HeartbeatTicker, JobQueue, clean_for_mongo
 from quant_model_platform.training.pipeline import run_training_job
 from quant_model_platform.training.registry import register_trained_model
+from quant_model_platform.training.research_predictions import (
+    persist_training_research_predictions,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +50,23 @@ def process_model_training_job(
         except Exception:
             # A registry write failure must not undo a completed training job.
             log.exception("model registry registration failed job_id=%s", job_id)
+        try:
+            pred_set = persist_training_research_predictions(
+                collections,
+                job,
+                result_doc,
+                config=cfg,
+            )
+            if pred_set:
+                log.info(
+                    "registered research prediction set job_id=%s set_id=%s",
+                    job_id,
+                    pred_set.get("prediction_set_id"),
+                )
+        except Exception:
+            # Research score persistence is derived from the completed job and
+            # can be retried from the staged OOS Parquet; never fail the job.
+            log.exception("research prediction persistence failed job_id=%s", job_id)
         return {"status": "completed", "job_id": job_id, "result_id": result["result_id"]}
     except Exception as exc:
         log.exception("model training job failed job_id=%s", job_id)

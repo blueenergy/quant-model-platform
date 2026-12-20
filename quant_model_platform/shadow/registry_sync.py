@@ -28,10 +28,15 @@ def _upsert_embedded_profile(doc: Dict[str, Any], profile: Dict[str, Any]) -> Li
     profile_id = _profile_id(profile)
     source_job_id = profile.get("source_job_id") or (profile.get("params") or {}).get("source_job_id")
     rows = list(doc.get("shadow_profiles") or [])
+    ownership = {
+        "owner_user_id": profile.get("owner_user_id"),
+        "visibility": profile.get("visibility") or "public",
+    }
     if profile_id and any(str(row.get("profile_id") or "") == profile_id for row in rows):
         rows = [
             {
                 **row,
+                **ownership,
                 "enabled": profile.get("enabled") is not False,
                 "source_job_id": source_job_id or row.get("source_job_id"),
             }
@@ -43,6 +48,7 @@ def _upsert_embedded_profile(doc: Dict[str, Any], profile: Dict[str, Any]) -> Li
         rows.append(
             {
                 "profile_id": profile_id,
+                **ownership,
                 "enabled": profile.get("enabled") is not False,
                 "source_job_id": source_job_id,
                 "created_at": profile.get("created_at"),

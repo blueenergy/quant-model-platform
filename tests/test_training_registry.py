@@ -81,6 +81,8 @@ def test_register_new_training_model_in_research_state():
     assert doc["operational_gate"]["reason"] == "passed"
     assert doc["operational_gate"]["scope"] == "single_pool"
     assert doc["state_history"][0]["actor"] == "training_worker"
+    assert doc["visibility"] == "private"
+    assert doc["owner_user_id"] == "u1"
 
 
 def test_register_rerun_preserves_existing_live_state_and_portfolio_validation():

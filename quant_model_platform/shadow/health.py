@@ -164,6 +164,8 @@ def refresh_prediction_set_registry(collections: Dict[str, Any]) -> Dict[str, An
                 "date_count": len(dates),
                 "prediction_count": prediction_count,
                 "source_segments": segments,
+                "owner_user_id": doc.get("owner_user_id"),
+                "visibility": doc.get("visibility") or "public",
             }
         )
         refreshed += 1
