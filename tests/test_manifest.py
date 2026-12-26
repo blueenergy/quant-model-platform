@@ -59,13 +59,17 @@ def test_a_partly_filled_feature_reports_its_rate():
 def test_a_panel_with_the_raw_factors_reports_them_populated():
     """The B6a snapshot fills all five; a manifest still saying populated=False
     would describe the plan rather than the data it was built from."""
+    from quant_model_platform.dataset.features import RAW_FEATURE_REGISTRY
     from quant_model_platform.dataset.raw_factors import RAW_FEATURE_NAMES
 
     frame = pd.DataFrame({"growth_score": [1.0] * 100})
     for name in RAW_FEATURE_NAMES:
         frame[name] = [float("nan")] + [1.0] * 99
 
-    docs = {d["name"]: d for d in registry_document(frame=frame)}
+    docs = {
+        d["name"]: d
+        for d in registry_document(registry=RAW_FEATURE_REGISTRY, frame=frame)
+    }
 
     for name in RAW_FEATURE_NAMES:
         assert docs[name]["populated"] is True

@@ -55,6 +55,9 @@ RAW_FEATURE_REGISTRY: List[FeatureSpec] = [
     FeatureSpec("momentum_20d", source="prices"),
     FeatureSpec("momentum_60d", source="prices"),
     FeatureSpec("volatility_20d", source="prices"),
+    # Candidates under incremental A/B, not part of any live model yet.
+    FeatureSpec("reversal_5d", source="prices"),
+    FeatureSpec("low_vol_60d", source="prices"),
     FeatureSpec("turnover_20d", source="fundamentals"),
     FeatureSpec("log_market_cap", source="fundamentals"),
     FeatureSpec("analyst_rev_60d", source="earnings_report_rc"),

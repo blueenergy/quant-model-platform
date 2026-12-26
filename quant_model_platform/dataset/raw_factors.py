@@ -32,10 +32,18 @@ import numpy as np
 import pandas as pd
 
 MOMENTUM_WINDOWS = (20, 60)
+REVERSAL_WINDOW = 5
 VOLATILITY_WINDOW = 20
+LOW_VOL_WINDOW = 60
 TURNOVER_WINDOW = 20
 
-PRICE_FACTORS = ("momentum_20d", "momentum_60d", "volatility_20d")
+PRICE_FACTORS = (
+    "momentum_20d",
+    "momentum_60d",
+    "volatility_20d",
+    "reversal_5d",
+    "low_vol_60d",
+)
 DAILY_BASIC_FACTORS = ("turnover_20d", "log_market_cap")
 
 #: Every column these derivations are responsible for. Single source of truth
@@ -44,7 +52,13 @@ RAW_FEATURE_NAMES = PRICE_FACTORS + DAILY_BASIC_FACTORS
 
 #: Observations of history required before the first factor value is defined.
 #: The warm-up the caller loads must cover at least this many sessions.
-WARMUP_OBSERVATIONS = max(*MOMENTUM_WINDOWS, VOLATILITY_WINDOW, TURNOVER_WINDOW)
+WARMUP_OBSERVATIONS = max(
+    *MOMENTUM_WINDOWS,
+    REVERSAL_WINDOW,
+    VOLATILITY_WINDOW,
+    LOW_VOL_WINDOW,
+    TURNOVER_WINDOW,
+)
 
 _TRADING_DAYS = 252.0
 _KEYS = ("trade_date", "ts_code")
@@ -99,11 +113,26 @@ def derive_price_factors(prices: pd.DataFrame) -> pd.DataFrame:
     for window in MOMENTUM_WINDOWS:
         out[f"momentum_{window}d"] = closes / grouped.shift(window) - 1.0
 
+    # Reversal over the shortest window the raw set carries. The sign is
+    # flipped on purpose: the measured direction of momentum_20d and
+    # momentum_60d on A-share small caps is itself a reversal (see the fm1
+    # primers), so this hands the model the same tendency at a one-week
+    # scale rather than the textbook momentum sign.
+    out["reversal_5d"] = -(closes / grouped.shift(REVERSAL_WINDOW) - 1.0)
+
     # Written as an explicit ratio rather than pct_change() so a missing close
     # propagates as NaN instead of being silently forward-filled.
     daily = closes / grouped.shift(1) - 1.0
     out["volatility_20d"] = (
         _rolling_std_by_symbol(daily, codes, VOLATILITY_WINDOW) * np.sqrt(_TRADING_DAYS)
+    )
+    # The same measure over a longer window, negated so that a bigger number
+    # means "calmer". The negation does not change what the model can learn
+    # -- the cross-sectional rank transform makes the sign irrelevant to a
+    # tree -- but it keeps the column readable next to the other
+    # "lower is calmer" factors and safe to drop into a hand-weighted score.
+    out["low_vol_60d"] = -(
+        _rolling_std_by_symbol(daily, codes, LOW_VOL_WINDOW) * np.sqrt(_TRADING_DAYS)
     )
     return out.loc[:, [*_KEYS, *PRICE_FACTORS]]
 

@@ -117,6 +117,49 @@ def test_volatility_is_the_annualised_trailing_std_of_daily_returns():
     assert got.iloc[20] == pytest.approx(expected)
 
 
+def test_reversal_is_the_negated_five_day_return():
+    closes = [100.0 + i for i in range(30)]
+    prices = _prices(closes)
+    got = derive_price_factors(prices)["reversal_5d"]
+
+    # The last five sessions gained 5/95; the factor is that, negated.
+    assert got.iloc[9] == pytest.approx(-(closes[9] / closes[4] - 1.0))
+    assert got.iloc[29] == pytest.approx(-(closes[29] / closes[24] - 1.0))
+    # A rising market must score negative: higher means "bought the dip".
+    assert (got.dropna() < 0).all()
+
+
+def test_reversal_is_nan_until_five_sessions_are_covered():
+    got = derive_price_factors(_prices([100.0 + i for i in range(30)]))
+
+    assert got["reversal_5d"].iloc[:5].isna().all()
+    assert got["reversal_5d"].iloc[5:].notna().all()
+
+
+def test_low_vol_is_the_negated_annualised_std_of_daily_returns():
+    closes = [100.0, 101.0, 99.0, 102.0, 98.0] * 20
+    prices = _prices(closes)
+    got = derive_price_factors(prices)["low_vol_60d"]
+
+    returns = pd.Series(closes).pct_change()
+    expected = -returns.iloc[1:61].std(ddof=1) * np.sqrt(252.0)
+    assert got.iloc[60] == pytest.approx(expected)
+
+
+def test_low_vol_uses_the_same_definition_as_volatility_20d_on_a_longer_window():
+    """Same measure, different window -- that is the whole point of the pair."""
+    closes = [100.0 + (i % 7) for i in range(200)]
+    got = derive_price_factors(_prices(closes))
+
+    daily = pd.Series(closes).pct_change()
+    # At row 60 the 20-day window covers daily returns 41..60 and the 60-day
+    # window covers 1..60; row 0 has no previous close, so it is never in one.
+    vol20 = daily.iloc[41:61].std(ddof=1) * np.sqrt(252.0)
+    vol60 = daily.iloc[1:61].std(ddof=1) * np.sqrt(252.0)
+    assert got["volatility_20d"].iloc[60] == pytest.approx(vol20)
+    assert got["low_vol_60d"].iloc[60] == pytest.approx(-vol60)
+
+
 def test_a_short_window_is_nan_not_a_short_sample_estimate():
     """Twelve observations must not silently produce a '60-day' momentum."""
     got = derive_price_factors(_prices([100.0 + i for i in range(12)]))
@@ -124,6 +167,10 @@ def test_a_short_window_is_nan_not_a_short_sample_estimate():
     assert got["momentum_20d"].isna().all()
     assert got["momentum_60d"].isna().all()
     assert got["volatility_20d"].isna().all()
+    assert got["low_vol_60d"].isna().all()
+    # The 5-day reversal is the one window twelve observations do cover.
+    assert got["reversal_5d"].iloc[:5].isna().all()
+    assert got["reversal_5d"].iloc[5:].notna().all()
 
 
 def test_turnover_is_the_trailing_mean_and_size_is_log_yuan():
